@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: reliefgrid-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-reliefgrid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-reliefgrid_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-reliefgrid}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/migrations/002_rls.sql:/docker-entrypoint-initdb.d/02_rls.sql:ro
+      - ./db/seed/003_seed.sql:/docker-entrypoint-initdb.d/03_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-reliefgrid}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: reliefgrid-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: reliefgrid-backend
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-reliefgrid}:${POSTGRES_PASSWORD:-reliefgrid_dev_password}@postgres:5432/${POSTGRES_DB:-reliefgrid}
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: reliefgrid-frontend
+    environment:
+      NEXT_PUBLIC_API_MODE: fastapi
+      BACKEND_URL: http://backend:8000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
